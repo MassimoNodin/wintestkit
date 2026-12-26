@@ -69,25 +69,22 @@
   // A short panel keeps most of its height for the rows themselves.
   const room = () => Math.min(kind.most, Math.floor((scroller.clientHeight * 0.4) / PARENT_HEIGHT));
   const parentsInView = () => {
-    const most = room();
-    if (scroller.scrollTop <= 0 || most < 1) return [];
+    if (scroller.scrollTop <= 0) return [];
     const top = scroller.getBoundingClientRect().top;
-    let list = [];
-    // Each parent kept covers more rows, so the first row in view, and with it the parents, can change.
-    for (let pass = 0; pass < 8; pass++) {
-      const edge = top + list.length * PARENT_HEIGHT;
-      const next = [];
+    // Each parent kept covers more rows, so the first row in view changes with their number: keep the most that are
+    // all parents of the row right below them. Where one page ends and the next begins, that can be fewer.
+    for (let count = room(); count > 0; count--) {
+      const edge = top + count * PARENT_HEIGHT;
+      const covered = [];
       let item = itemAt(edge + 4);
       while (item && (item = parentOf(item))) {
         const row = rowOf(item);
-        if (shown(row) && row.getBoundingClientRect().top < edge) next.unshift(item);
+        if (shown(row) && row.getBoundingClientRect().top < edge) covered.unshift(item);
       }
       // The Spy keeps the outermost one, the process; the others keep the nearest.
-      const kept = spy ? next.slice(0, 1) : next.slice(-most);
-      if (kept.length < list.length || (kept.length === list.length && kept.every((own, at) => own === list[at]))) break;
-      list = kept;
+      if (covered.length >= count) return (spy ? covered : covered.slice(-kind.most)).slice(0, count);
     }
-    return list;
+    return [];
   };
   const keepParents = () => {
     const list = parentsInView();
@@ -114,7 +111,11 @@
     }
     // A sticky row stops at the padding; the parents cover it too, or rows would show beside them.
     const padding = getComputedStyle(scroller);
-    parents.style.transform = `translate(-${parseFloat(padding.paddingLeft) || 0}px, -${parseFloat(padding.paddingTop) || 0}px)`;
+    // Margins and not a transform, which would leave room at the right and show a sideways scroll bar.
+    const pixels = (value) => parseFloat(value) || 0;
+    parents.style.top = -pixels(padding.paddingTop) + "px";
+    parents.style.left = parents.style.marginLeft = -pixels(padding.paddingLeft) + "px";
+    parents.style.marginRight = -pixels(padding.paddingRight) + "px";
     parents.style.width = scroller.clientWidth + "px";
     list.forEach((item, at) => { parents.children[at].style.paddingLeft = Math.max(0, rowOf(item).getBoundingClientRect().left - left) + "px"; });
   };

@@ -125,7 +125,7 @@ describe("the parents of a row", () => {
     expect([...document.querySelectorAll(".parent-row")].map((row) => row.textContent)).toEqual(['Process("Orders.exe")']);
   });
   it("stay at the top while the tree scrolls, and lead back to themselves", () => {
-    const dom = new JSDOM(`<div id="tree"><div class="item" role="treeitem"><div class="line" id="a"><span class="label">orders</span><span class="actions">x</span></div>
+    const dom = new JSDOM(`<div id="tree" style="padding: 2px 10px 8px 14px"><div class="item" role="treeitem"><div class="line" id="a"><span class="label">orders</span><span class="actions">x</span></div>
       <div class="group">${[1, 2, 3, 4, 5, 6, 7, 8].map((n) => `<div class="item leaf"><div class="line" id="r${n}">row ${n}</div></div>`).join("")}</div></div></div>`, { runScripts: "outside-only" });
     doms.push(dom);
     const { document } = dom.window;
@@ -143,7 +143,9 @@ describe("the parents of a row", () => {
     expect(document.querySelector(".parent-rows")).toBeNull();
     tree.scrollTop = 60;
     tree.dispatchEvent(new dom.window.Event("scroll"));
-    const parents = document.querySelector(".parent-rows")!;
+    const parents = document.querySelector<HTMLElement>(".parent-rows")!;
+    // Over the padding with margins: a transform would make the tree scroll sideways.
+    expect([parents.style.marginLeft, parents.style.marginRight, parents.style.top, parents.style.transform]).toEqual(["-14px", "-10px", "-2px", ""]);
     expect(parents.getAttribute("aria-hidden")).toBe("true");
     expect([...parents.children].map((row) => row.textContent)).toEqual(["orders"]);
     expect(parents.querySelector("[id]")).toBeNull();
@@ -151,5 +153,34 @@ describe("the parents of a row", () => {
     expect(tree.scrollTop).toBe(0);
     tree.dispatchEvent(new dom.window.Event("scroll"));
     expect(document.querySelector(".parent-rows")).toBeNull();
+  });
+  it("are always parents of the first row below them, also where one page ends and the next begins", () => {
+    const page = (name: string) => `<div class="item"><div class="line"><span class="label">${name}</span></div><div class="group">${[1, 2, 3]
+      .map((n) => `<div class="item"><div class="line"><span class="label">${name}.${n}</span></div></div>`).join("")}</div></div>`;
+    const dom = new JSDOM(`<div id="tree"><div class="item"><div class="line"><span class="label">pages</span></div><div class="group">${page("a")}${page("b")}${page("c")}</div></div></div>`, { runScripts: "outside-only" });
+    doms.push(dom);
+    const { document } = dom.window;
+    const tree = document.getElementById("tree")!;
+    Object.defineProperty(tree, "clientHeight", { value: 200 });
+    const lines = [...tree.querySelectorAll(".line")];
+    dom.window.Element.prototype.getClientRects = () => [{}] as never;
+    dom.window.Element.prototype.getBoundingClientRect = function (this: Element) {
+      const own = lines.filter((line) => this.contains(line));
+      const at = (line: Element) => lines.indexOf(line) * 20 - tree.scrollTop;
+      return (this === tree ? { top: 0, bottom: 200, left: 0 } : { top: at(own[0]), bottom: at(own.at(-1)!) + 20, left: 0 }) as DOMRect;
+    };
+    dom.window.eval(read("tree/tree.js"));
+    const seen = new Set<string>();
+    for (let scroll = 5; scroll <= 180; scroll += 5) {
+      tree.scrollTop = scroll;
+      tree.dispatchEvent(new dom.window.Event("scroll"));
+      const pinned = [...document.querySelectorAll(".parent-row")].map((row) => row.textContent!);
+      const first = lines.find((line) => line.getBoundingClientRect().bottom > pinned.length * 24 + 4)!;
+      const above: string[] = [];
+      for (let item = first.parentElement!.parentElement!.closest(".item"); item; item = item.parentElement!.closest(".item")) above.unshift(item.querySelector(".label")!.textContent!);
+      expect(above.slice(0, pinned.length), `scrolled by ${scroll}`).toEqual(pinned);
+      seen.add(pinned.join(" > "));
+    }
+    expect([...seen]).toEqual(expect.arrayContaining(["pages", "pages > a", "pages > b"]));
   });
 });

@@ -385,9 +385,10 @@ ${CAPTURE_PREVIEW_STYLE}
 .label, .desc { overflow: hidden; white-space: nowrap; }
 .label { flex: 0 1 auto; min-width: 0; text-overflow: ellipsis; }
 .item:not(.leaf) > .line > .label { font-weight: 600; }
-.item.leaf > .line > .label { color: color-mix(in srgb, currentColor 82%, transparent); }
-.line.on-path > .label, .item.leaf > .line.on-path > .label { color: var(--vscode-textLink-foreground, #3794ff); }
-.item[aria-selected="true"] > .line > .label, .item[aria-selected="true"] > .line.on-path > .label { color: inherit; }
+/* Not in light themes: their descriptions can be as dark as the names, and would stand out more. */
+body:not(.vscode-light) .item.leaf > .line > .label { color: color-mix(in srgb, currentColor 82%, transparent); }
+#tree .line.on-path > .label { color: var(--vscode-textLink-foreground, #3794ff); }
+#tree .item[aria-selected="true"] > .line > .label { color: inherit; }
 .desc { flex: 1 1 0; min-width: 0; margin-left: 6px; color: var(--vscode-descriptionForeground); font-size: 12px; }
 .item[aria-selected="true"] > .line .desc { color: inherit; }
 .actions { display: none; margin-left: auto; padding-right: 4px; flex: 0 0 auto; }

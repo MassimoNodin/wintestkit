@@ -572,14 +572,16 @@ ul {
 .node[aria-expanded] .tree-name {
     font-weight: 600;
 }
-.node:not([aria-expanded]) .tree-name {
+/* Not in light themes: their descriptions can be as dark as the names, and would stand out more. */
+body:not(.vscode-light) .node:not([aria-expanded]) .tree-name {
     color: color-mix(in srgb, currentColor 82%, transparent);
 }
-.node.on-path .tree-name,
-.node.on-path .label-common {
+#tree .node.on-path .tree-name,
+#tree .node.on-path .label-common {
     color: var(--vscode-textLink-foreground, #3794ff);
 }
-.node.selected .tree-name {
+#tree .node.selected .tree-name,
+#tree .node.selected .label-common {
     color: inherit;
 }
 /* Wrappers that hold one thing share its row: Grid > Border > WPFObject("DockPanel", ""). */
@@ -651,6 +653,11 @@ ul {
     color: var(--vscode-list-activeSelectionForeground, #154778);
     box-shadow: inset 2px 0 var(--accent);
     outline: 1px solid var(--vscode-contrastActiveBorder, transparent);
+}
+/* The dark high contrast theme has no fill for a selected row, only the outline. */
+body.vscode-high-contrast .node.selected {
+    background: var(--vscode-list-activeSelectionBackground, transparent);
+    color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
 }
 /* Left of a process id: how many WinTestKit windows, test runs and MCP servers inspect that process. */
 .session-count {
