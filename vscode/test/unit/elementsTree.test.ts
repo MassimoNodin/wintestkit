@@ -163,6 +163,8 @@ function navigationDocument(options: {
     ...options,
     stylesHref: "https://styles/setup.css",
     scriptHref: "https://scripts/setup.js",
+    treeStylesHref: "https://styles/tree.css",
+    treeScriptHref: "https://scripts/tree.js",
   });
 }
 const trees: ElementsTree[] = [];

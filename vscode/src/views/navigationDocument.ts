@@ -313,7 +313,8 @@ ${CAPTURE_PREVIEW_STYLE}
   background: color-mix(in srgb, var(--vscode-sideBar-background) 62%, transparent);
 }
 #tree { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 2px 10px 8px 14px; }
-.group { margin-left: 12px; }
+/* No lines: the indent, bold parents and softer rows without children show what belongs to what. */
+.group { margin-left: var(--tree-indent, 22px); }
 .entry > .line { height: 40px; }
 .entry + .entry {
   border-top: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent));
@@ -336,33 +337,6 @@ ${CAPTURE_PREVIEW_STYLE}
 .checked + .presence::before { content: "\\00a0\\00b7\\00a0"; color: var(--vscode-descriptionForeground); }
 .item[aria-selected="true"] > .line .presence, .item[aria-selected="true"] > .line .checked { color: inherit; }
 .page-item > .group { padding-bottom: 6px; }
-/* Dotted trail from a page to its children, as in the Spy's object tree. Only elements below a
-   page get it: pages and flows are separate, divided rows. */
-.page-item .group > .item { position: relative; }
-.page-item .group > .item::before {
-  content: "";
-  position: absolute;
-  left: -4px;
-  top: 11px;
-  width: 7px;
-  border-top: 1px dotted var(--vscode-tree-indentGuidesStroke, #aab6c6);
-}
-.page-item .group > .item::after {
-  content: "";
-  position: absolute;
-  left: -4px;
-  top: 0;
-  bottom: 0;
-  border-left: 1px dotted var(--vscode-tree-indentGuidesStroke, #aab6c6);
-}
-.page-item .group > .item:last-child::after { bottom: auto; height: 11px; }
-/* A nested row with no chevron (a leaf) has no use for a chevron-wide gap: its tick runs from the
-   vertical line towards the icon. The indent is padding on the row's line, not on the row, so the
-   highlight still starts at the row's left edge like every other row's. */
-.page-item .group > .item.leaf > .line > .spacer { width: 0; }
-.page-item .group > .item.leaf > .line { padding-left: 16px; }
-.page-item .group > .item.leaf::before { width: 15px; }
-.page-item.entry > .group > .item:first-child::after { top: -12px; }
 .line {
   display: flex;
   align-items: center;
@@ -370,7 +344,7 @@ ${CAPTURE_PREVIEW_STYLE}
   min-width: 120px;
   cursor: pointer;
 }
-.item:hover > .line { background: var(--vscode-list-hoverBackground); }
+.line:hover { background: var(--vscode-list-hoverBackground); }
 .item[aria-selected="true"] > .line {
   background: var(--vscode-list-activeSelectionBackground);
   color: var(--vscode-list-activeSelectionForeground);
@@ -410,6 +384,11 @@ ${CAPTURE_PREVIEW_STYLE}
 .icon.testing-iconFailed { color: var(--vscode-testing-iconFailed); }
 .label, .desc { overflow: hidden; white-space: nowrap; }
 .label { flex: 0 1 auto; min-width: 0; text-overflow: ellipsis; }
+.item:not(.leaf) > .line > .label { font-weight: 600; }
+/* Not in light themes: their descriptions can be as dark as the names, and would stand out more. */
+body:not(.vscode-light) .item.leaf > .line > .label { color: color-mix(in srgb, currentColor 82%, transparent); }
+#tree .line.on-path > .label { color: var(--vscode-textLink-foreground, #3794ff); }
+#tree .item[aria-selected="true"] > .line > .label { color: inherit; }
 .desc { flex: 1 1 0; min-width: 0; margin-left: 6px; color: var(--vscode-descriptionForeground); font-size: 12px; }
 .item[aria-selected="true"] > .line .desc { color: inherit; }
 .actions { display: none; margin-left: auto; padding-right: 4px; flex: 0 0 auto; }
@@ -553,7 +532,8 @@ function revealRow(row) {
   const item = line.getBoundingClientRect();
   const view = tree.getBoundingClientRect();
   if (item.bottom <= item.top || view.bottom <= view.top) return;
-  if (item.top < view.top) tree.scrollTop -= view.top - item.top;
+  const top = view.top + (parseFloat(tree.style?.scrollPaddingTop) || 0); // the parents kept in view
+  if (item.top < top) tree.scrollTop -= top - item.top;
   else if (item.bottom > view.bottom) tree.scrollTop += item.bottom - view.bottom;
 }
 function paint(message) {

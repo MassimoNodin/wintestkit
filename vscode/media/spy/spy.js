@@ -405,14 +405,16 @@
         info.count +
         " times in your pages, for example " +
         info.first;
-  /** Writes a tree label with the part every row repeats dimmed, so that the name stands out: the first argument is the type or class unless it is the only one. */
+  /** Writes a tree label with the part every row repeats dimmed, so that the name stands out: the first argument is the type or class unless it is the only one, or the only one that says something. */
   const renderLabel = (target, name) => {
     const match = /^(\w+\()("(?:[^"\\]|\\.)*")(?:(, )(.*))?\)$/s.exec(name);
     if (!match || match[1] === "Process(") { target.textContent = name; return; }
     const [, call, first, comma, rest] = match;
     const part = (className, text) => { const span = document.createElement("span"); span.className = className; span.textContent = text; return span; };
+    if (rest === '""') { target.replaceChildren(part("label-common", call), part("label-name", first), part("label-common", ', "")')); return; }
     target.replaceChildren(part("label-common", comma ? call + first + comma : call), part("label-name", comma ? rest : first), part("label-common", ")"));
   };
+  const rowLabel = (entry) => entry.name + (entry.unpasteable ? " (not pasteable: template parts are shown)" : "");
   const applyMarker = (entry) => {
     if (!entry) return;
     const info = coverage.get(entry.node.nodeId);
@@ -426,7 +428,7 @@
         " · UI name: " +
         entry.baseTitle
       : entry.baseTitle;
-    entry.row.setAttribute("aria-label", entry.name + (entry.unpasteable ? " (not pasteable: template parts are shown)" : ""));
+    entry.row.setAttribute("aria-label", rowLabel(entry));
     if (!info) {
       existing?.remove();
       return;
@@ -459,9 +461,10 @@
   const showBoxColors = (boxes) => {
     boxOf = new Map(boxes.flatMap((box) => box.nodeIds.map((nodeId) => [nodeId, box])));
     // A refresh can give a marked row another id, so the old marks are found in the tree itself.
-    for (const marker of element("tree").querySelectorAll(".box-marker"))
+    for (const marker of element("tree").querySelectorAll(".label > .box-marker"))
       if (!boxOf.has(marker.closest(".node").dataset.nodeId)) marker.remove();
     for (const nodeId of boxOf.keys()) applyBoxColor(nodes.get(nodeId));
+    joinWrappers();
     emphasizeHovered();
   };
   const emphasizeHovered = () => {
@@ -957,7 +960,6 @@
     let matches = 0;
     const visit = (parent) => {
       let any = false;
-      let lastVisible;
       for (const item of parent.children) {
         const entry = nodes.get(item.firstElementChild?.dataset.nodeId);
         if (!entry) { item.hidden = !!query; continue; }
@@ -965,7 +967,6 @@
         const ownMatch = entry.row.title.toLowerCase().includes(query);
         if (ownMatch) matches++;
         item.hidden = !!query && !ownMatch && !childMatch;
-        item.classList.remove("last-branch");
         const open = entry.open || (!!query && childMatch);
         entry.children.hidden = !open;
         if (entry.node.hasChildren) {
@@ -977,15 +978,76 @@
             (open ? "Collapse " : "Expand ") + entry.name,
           );
         }
-        if (!item.hidden) lastVisible = item;
         any = any || !item.hidden;
       }
-      if (lastVisible) lastVisible.classList.add("last-branch");
       return any;
     };
     treeHasMatches = visit(element("tree"));
+    joinWrappers();
     element("object-count").textContent = query ? matches + " of " + nodes.size : nodes.size + " loaded";
     renderStatus();
+  };
+  /**
+   * An open panel or border that only holds one thing gives its row to it: Grid \u203a Border \u203a DockPanel.
+   * Its name stays in that row and selects it. A wrapper that was selected keeps a row of its own from
+   * then on, so the rows don't move again under the pointer.
+   */
+  const joinWrappers = () => {
+    const focused = document.activeElement?.closest?.("#tree .node")?.dataset.nodeId;
+    const query = element("search").value.trim().toLowerCase();
+    const visit = (parent, level, wrappers) => {
+      for (const item of parent.children) {
+        const entry = nodes.get(item.firstElementChild?.dataset.nodeId);
+        if (!entry) continue;
+        if (entry.node.nodeId === selected) entry.apart = true;
+        const only = entry.children.children.length === 1 ? nodes.get(entry.children.firstElementChild.firstElementChild?.dataset.nodeId) : undefined;
+        const joined = !!only && !entry.root && !entry.apart && !entry.children.hidden && !coverage.has(entry.node.nodeId) &&
+          !(query && entry.row.title.toLowerCase().includes(query)) && WtkTreeLabels.isWrapper(entry.node);
+        item.classList.toggle("joined", joined);
+        entry.row.setAttribute("aria-level", String(level));
+        showJoined(entry, joined ? [] : wrappers);
+        if (joined) {
+          // The keyboard goes on from the row that took its place.
+          if (entry.row.tabIndex === 0) { entry.row.tabIndex = -1; only.row.tabIndex = 0; }
+        }
+        visit(entry.children, joined ? level : level + 1, joined ? [...wrappers, entry] : []);
+      }
+    };
+    visit(element("tree"), 1, []);
+    if (focused && nodes.get(focused)?.row.parentElement.classList.contains("joined")) shownRow(focused)?.focus();
+  };
+  /** The row that shows an object: its own, or the one it shares. */
+  const shownRow = (nodeId) => {
+    let entry = nodes.get(nodeId);
+    while (entry?.row.parentElement.classList.contains("joined")) entry = nodes.get(entry.children.firstElementChild?.firstElementChild?.dataset.nodeId);
+    return entry?.row;
+  };
+  const showJoined = (entry, wrappers) => {
+    const existing = entry.row.querySelector(".joined-names");
+    const spoken = wrappers.map((wrapper) => WtkTreeLabels.shortType(wrapper.node));
+    const state = JSON.stringify(wrappers.map((wrapper, at) => [wrapper.node.nodeId, spoken[at], boxOf.get(wrapper.node.nodeId)]));
+    if (!wrappers.length) existing?.remove();
+    else if (existing?.dataset.state !== state) {
+      const names = document.createElement("span");
+      names.className = "joined-names";
+      names.dataset.state = state;
+      wrappers.forEach((wrapper, at) => {
+        const name = document.createElement("span");
+        name.dataset.joinedId = wrapper.node.nodeId;
+        name.textContent = spoken[at];
+        name.title = "Select " + wrapper.name;
+        const marker = wrapper.label.querySelector(".box-marker");
+        if (marker) name.append(marker.cloneNode(true));
+        const separator = document.createElement("span");
+        separator.className = "separator";
+        separator.textContent = "\u203a";
+        names.append(name, separator);
+      });
+      if (existing) existing.replaceWith(names);
+      else entry.icon.after(names);
+    }
+    const label = [...spoken, rowLabel(entry)].join(" \u203a ");
+    if (entry.row.getAttribute("aria-label") !== label) entry.row.setAttribute("aria-label", label);
   };
   let picking = false;
   let selected;
@@ -2708,7 +2770,12 @@
         marker.setAttribute("aria-label", marker.title);
         label.append(marker);
       }
-      label.addEventListener("click", () => choose(row.dataset.nodeId));
+      label.addEventListener("click", (event) => {
+        // The names of the wrappers that share this row choose the wrapper, which then gets a row of its own.
+        const wrapper = event.target.closest?.("[data-joined-id]")?.dataset.joinedId;
+        choose(wrapper ?? row.dataset.nodeId);
+        if (wrapper) nodes.get(wrapper)?.row.focus();
+      });
       label.addEventListener("dblclick", () =>
         expand(row.dataset.nodeId, !nodes.get(row.dataset.nodeId).open),
       );
@@ -2976,6 +3043,7 @@
       entry.row.setAttribute("aria-selected", String(id === nodeId));
       entry.row.tabIndex = id === nodeId ? 0 : -1;
     }
+    joinWrappers();
   };
   element("pick").addEventListener("click", () => {
     revealNote = "";
@@ -3020,7 +3088,7 @@
     post("showTemplateParts", { enabled: templateParts });
   });
   element("tree").addEventListener("mouseover", (event) => {
-    hoveredNode = event.target.closest(".node")?.dataset.nodeId;
+    hoveredNode = event.target.closest("[data-joined-id]")?.dataset.joinedId ?? event.target.closest(".node")?.dataset.nodeId;
     emphasizeHovered();
   });
   element("tree").addEventListener("mouseleave", () => {
@@ -3084,9 +3152,13 @@
       const entry = nodes.get(nodeId);
       if (event.key === "ArrowRight") {
         if (entry.node.hasChildren && !entry.open) expand(nodeId, true);
-        else entry.children.querySelector(':scope > li:not([hidden]) > .node')?.focus();
+        else shownRow(entry.children.querySelector(':scope > li:not([hidden]) > .node')?.dataset.nodeId)?.focus();
       } else if (entry.open) expand(nodeId, false);
-      else row.parentElement?.parentElement?.previousElementSibling?.focus();
+      else {
+        let parent = nodes.get(entry.parentId);
+        while (parent?.row.parentElement.classList.contains("joined")) parent = nodes.get(parent.parentId);
+        parent?.row.focus();
+      }
     } else if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       choose(nodeId);
@@ -3580,6 +3652,7 @@
         else coverage.delete(id);
         applyMarker(nodes.get(id));
       }
+      joinWrappers();
       if (tutorialView) refreshTutorial();
     } else if (message.type === "helperReadResult" || message.type === "managedIndexReadResult") {
       if (message.type === "helperReadResult" && message.nodeId !== selected) return;

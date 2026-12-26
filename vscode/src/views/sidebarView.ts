@@ -29,7 +29,7 @@ export class SidebarView implements vscode.WebviewViewProvider, vscode.Disposabl
       vscode.Uri.joinPath(this.extensionUri, "media", ...parts);
     view.webview.options = {
       enableScripts: true,
-      localResourceRoots: [media("setup"), media("codicons")],
+      localResourceRoots: [media("setup"), media("codicons"), media("tree")],
     };
     const href = (uri: vscode.Uri) => view.webview.asWebviewUri(uri).toString();
     view.webview.html = sidebarDocument({
@@ -38,6 +38,8 @@ export class SidebarView implements vscode.WebviewViewProvider, vscode.Disposabl
       iconsHref: href(media("codicons", "codicon.css")),
       stylesHref: href(media("setup", "setup.css")),
       scriptHref: href(media("setup", "setup.js")),
+      treeStylesHref: href(media("tree", "tree.css")),
+      treeScriptHref: href(media("tree", "tree.js")),
       ...this.pages.initial(),
     });
     this.target.attach(view);

@@ -1,0 +1,31 @@
+/* Shared by the Page Tree, Flows and the Spy's object tree; see tree.js. */
+:root {
+  --tree-indent: 22px;
+}
+/* The parents of the first row in view. It takes no room of its own, so the rows don't move. */
+.parent-rows {
+  position: sticky;
+  top: 0;
+  left: 0;
+  z-index: 4;
+  height: 0;
+  overflow: visible;
+}
+.parent-row.parent-row {
+  display: flex;
+  width: auto;
+  min-width: 0;
+  height: 24px;
+  min-height: 24px;
+  overflow: hidden;
+  border-radius: 0;
+  background: var(--tree-surface, var(--vscode-sideBar-background));
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.parent-row:last-child {
+  box-shadow:
+    0 1px 0 var(--vscode-panel-border, var(--vscode-widget-border, transparent)),
+    0 4px 6px var(--vscode-scrollbar-shadow, #0005);
+}

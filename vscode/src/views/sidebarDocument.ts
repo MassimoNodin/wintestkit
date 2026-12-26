@@ -20,6 +20,9 @@ export function sidebarDocument(options: {
   /** The stylesheet and script of the Test Target part. */
   stylesHref: string;
   scriptHref: string;
+  /** The stylesheet and script the Page Tree and Flows share with the Spy's object tree. */
+  treeStylesHref: string;
+  treeScriptHref: string;
   section: NavigationSection;
   treeHtml: string;
   search?: string;
@@ -33,6 +36,7 @@ export function sidebarDocument(options: {
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="stylesheet" href="${options.iconsHref}" />
 <link rel="stylesheet" href="${options.stylesHref}" />
+<link rel="stylesheet" href="${options.treeStylesHref}" />
 <style nonce="${nonce}">${NAVIGATION_STYLE}</style>
 <title>WinTestKit</title>
 </head>
@@ -47,6 +51,7 @@ export function sidebarDocument(options: {
 ${navigationMarkup({ section: options.section, treeHtml: options.treeHtml, search: options.search })}
 </section>
 <script nonce="${nonce}">${NAVIGATION_SCRIPT}</script>
+<script nonce="${nonce}" src="${options.treeScriptHref}"></script>
 <script nonce="${nonce}" src="${options.scriptHref}"></script>
 </body>
 </html>`;
