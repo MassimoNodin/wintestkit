@@ -219,7 +219,7 @@ jobs:
             npm exec --no -- vsce package --target $target @channel -o "dist/wintestkit-$target-$version.vsix"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-      - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e
         if: steps.gate.outputs.enabled == 'true' && matrix.destination == 'marketplace'
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
